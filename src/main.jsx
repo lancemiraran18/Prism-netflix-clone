@@ -2,8 +2,7 @@ import React, {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {createClient} from '@supabase/supabase-js'
 import './style.css'
-const sb = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY)
-const url = p => sb.storage.from('images').getPublicUrl(p).data.publicUrl
+const sb = createClient('https://bnsdlvnsgwhaoemuswfq.supabase.co', 'sb_publishable_-mU0KjxduZl80IGlAIY2bQ_pDOnOdWs')const url = p => sb.storage.from('images').getPublicUrl(p).data.publicUrl
 const ok = ({data, error}) => { if (error) throw error; return data }
 const put = async (bucket, uid, file) => { const path = `${uid}/${crypto.randomUUID()}.${file.name.split('.').pop()}`; ok(await sb.storage.from(bucket).upload(path, file)); return path }
 const all = async () => ok(await sb.from('videos').select('*').order('created_at', {ascending: false}))
