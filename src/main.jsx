@@ -1,38 +1,13 @@
 import React, {useEffect, useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {createClient} from '@supabase/supabase-js'
+import {sb, url, ok, put, useRun} from './lib'
+import Auth from './Auth'
+import Account from './Account'
+import Drop from './Drop'
 import './style.css'
 import Player from './Player'
 import {Clapperboard, Home as HomeIcon, Upload, User, Search, Film, Play, Mail, Phone, Lock, LogOut, Save, Trash2, ArrowLeft, Sparkles} from 'lucide-react'
-const sb = createClient('https://bnsdlvnsgwhaoemuswfq.supabase.co', 'sb_publishable_-mU0KjxduZl80IGlAIY2bQ_pDOnOdWs')
-const url = p => sb.storage.from('images').getPublicUrl(p).data.publicUrl
-const ok = ({data, error}) => { if (error) throw error; return data }
-const put = async (bucket, uid, file) => { const path = `${uid}/${crypto.randomUUID()}.${file.name.split('.').pop()}`; ok(await sb.storage.from(bucket).upload(path, file)); return path }
 const all = async () => ok(await sb.from('videos').select('*').order('created_at', {ascending: false}))
-
-function useRun() {
-  const [msg, setMsg] = useState(''), [busy, setBusy] = useState(false)
-  const run = async (fn, done = '') => { setBusy(true); setMsg(''); try { setMsg(await fn() || done) } catch (e) { setMsg('Error: ' + e.message) } setBusy(false) }
-  return {msg, busy, run}
-}
-
-function Auth() {
-  const [phone, setPhone] = useState(false), [sent, setSent] = useState(false), [f, setF] = useState({})
-  const {msg, busy, run} = useRun()
-  const field = (k, p) => <input required aria-label={p.placeholder} value={f[k] || ''} onChange={e => setF({...f, [k]: e.target.value})} {...p}/>
-  const submit = e => { e.preventDefault(); const isNew = e.nativeEvent.submitter?.value === 'new'; run(async () => {
-    if (!phone) { const a = {email: f.email, password: f.password}; const d = ok(await (isNew ? sb.auth.signUp(a) : sb.auth.signInWithPassword(a))); return d.session ? '' : 'Confirm your email now, then sign in.' }
-    if (sent) return void ok(await sb.auth.verifyOtp({phone: f.phone, token: f.code, type: 'sms'}))
-    ok(await sb.auth.signInWithOtp({phone: f.phone})); setSent(true); return 'Code sent. Enter it now, it expires soon.'
-  })}
-  return <div className="auth"><form className="form" onSubmit={submit}>
-    <h1 className="logo"><Clapperboard size={32}/>Prism</h1><p>Movies and videos on any screen.</p>
-    <button type="button" className="ghost" onClick={() => run(async () => void ok(await sb.auth.signInWithOAuth({provider: 'google', options: {redirectTo: location.origin}})))}>Continue with Google</button>
-    {phone ? <>{field('phone', {type: 'tel', placeholder: 'Phone, e.g. +639171234567'})}{sent && field('code', {inputMode: 'numeric', autoComplete: 'one-time-code', placeholder: '6-digit code'})}<button disabled={busy}>{sent ? 'Verify code' : 'Send code'}</button></>
-    : <>{field('email', {type: 'email', placeholder: 'Email'})}{field('password', {type: 'password', minLength: 6, placeholder: 'Password'})}<button disabled={busy}><Lock/>Sign in</button><button className="ghost" value="new" disabled={busy}>Create account</button></>}
-    <button type="button" className="ghost" onClick={() => {setPhone(!phone); setSent(false)}}>{phone ? <><Mail/>Use email</> : <><Phone/>Use phone number</>}</button>
-    <p role="status">{msg}</p></form></div>
-}
 
 const Card = ({v}) => <a className="card" href={'#/watch/' + v.id}><div className="thumb"><img src={url(v.poster)} alt="" loading="lazy"/><span className="over"><Play fill="currentColor"/></span><b className="kind">{v.kind}</b></div><h3>{v.title}</h3><p>{v.tags.map(t => '#' + t).join(' ') || v.kind}</p></a>
 const HomeSkeleton = () => <><div className="hero sk"/><div className="search sk"/><div className="chips">{[1,2,3].map(i => <span key={i} className="chip sk">Loading</span>)}</div><div className="grid">{[...Array(8)].map((_, i) => <div key={i} className="card"><div className="thumb sk"/><h3 className="sk">&nbsp;</h3><p className="sk">&nbsp;</p></div>)}</div></>
@@ -60,33 +35,6 @@ function Watch({id}) {
     <h1 className={c}>{v?.title || '\u00a0'}</h1><p className={c}>{v?.caption || '\u00a0'}</p><div className="chips">{v?.tags.map(t => <span key={t} className="chip">#{t}</span>)}</div></article>
 }
 
-function Account({user, me, reload}) {
-  const {msg, busy, run} = useRun()
-  if (!me) return <div className="form"><h1 className="sk">&nbsp;</h1><div className="avatar big sk"/>{[1,2,3,4,5].map(i => <div key={i} className="search sk"/>)}</div>
-  const save = e => { e.preventDefault(); const f = new FormData(e.target); run(async () => {
-    const patch = {name: f.get('name')}, file = f.get('avatar'), up = {}
-    if (file.size) patch.avatar = await put('images', user.id, file)
-    ok(await sb.from('profiles').update(patch).eq('id', user.id))
-    if (f.get('email') && f.get('email') !== user.email) up.email = f.get('email')
-    if (f.get('password')) up.password = f.get('password')
-    if (Object.keys(up).length) ok(await sb.auth.updateUser(up))
-    await reload(); return up.email ? 'Saved. Confirm the new email now.' : 'Saved'
-  })}
-  const remove = () => confirm('Delete your account PERMANENTLY? This cannot be undone.') && run(async () => {
-    const files = ok(await sb.storage.from('images').list(user.id))
-    if (files.length) ok(await sb.storage.from('images').remove(files.map(o => `${user.id}/${o.name}`)))
-    ok(await sb.rpc('delete_me')); await sb.auth.signOut({scope: 'local'})
-  })
-  return <form className="form" onSubmit={save}><h1>Your account</h1>
-    {me.avatar ? <img className="avatar big" src={url(me.avatar)} alt="Your photo"/> : <div className="avatar big"/>}
-    <label>Name<input name="name" defaultValue={me.name} required/></label>
-    <label>Photo<input name="avatar" type="file" accept="image/*"/></label>
-    <label>Email<input name="email" type="email" defaultValue={user.email}/></label>
-    <label>New password<input name="password" type="password" minLength="6"/></label>
-    <button disabled={busy}><Save/>Save changes</button><button type="button" className="ghost" onClick={() => sb.auth.signOut()}><LogOut/>Sign out</button>
-    {!me.is_admin && <button type="button" className="danger" onClick={remove}><Trash2/>Delete forever</button>}<p role="status">{msg}</p></form>
-}
-
 function Admin({user}) {
   const [list, setList] = useState(), {msg, busy, run} = useRun()
   const load = async () => setList(await all())
@@ -101,8 +49,8 @@ function Admin({user}) {
     <label>Title<input name="title" required/></label><label>Caption<textarea name="caption" rows="3"/></label>
     <label>Hashtags<input name="tags" placeholder="#action #drama"/></label>
     <label>Type<select name="kind"><option value="movie">Movie</option><option value="video">Video</option></select></label>
-    <label>Poster (16:9)<input name="poster" type="file" accept="image/*" required/></label>
-    <label>Video (MP4, 24 fps+)<input name="video" type="file" accept="video/mp4,video/webm" required/></label>
+    <Drop name="poster" label="Poster (16:9)" accept="image/*" hint="an image, 16:9" required/>
+    <Drop name="video" label="Video" accept="video/mp4,video/webm" hint="MP4 or WebM, 24 fps or more" required/>
     <button disabled={busy}>{busy ? 'Working, stay here' : 'Publish'}</button><p role="status">{msg}</p></form>
     {!list ? [1,2,3].map(i => <div key={i} className="row sk">&nbsp;</div>) : list.map(v => <div key={v.id} className="row"><span>{v.title}</span><button className="danger" onClick={() => del(v)}><Trash2/>Delete</button></div>)}</>
 }
